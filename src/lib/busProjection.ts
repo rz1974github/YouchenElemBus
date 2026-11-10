@@ -27,3 +27,19 @@ export function computeBusY(etas: Array<number | null>, stationY: number[]): num
   const prevY = nextIdx > 0 ? stationY[nextIdx - 1] : stationY[0] - (stationY[1] - stationY[0])
   return (prevY + stationY[nextIdx]) / 2
 }
+
+// 車道順序：越早能坐到的越靠左。
+// - 還沒過上車站：依到上車站的 ETA 由小到大
+// - 已過上車站：排在上述車的右邊，過越遠越靠右（先比已過幾站，同一段內離下一站越近越遠）
+export function compareBoarding(trip: Trip): (a: Vehicle, b: Vehicle) => number {
+  const boardingIdx = getTripStops(trip).indexOf(appSettings.trips[trip].boardingStop)
+  const key = (v: Vehicle): [number, number] => {
+    const nextIdx = v.etas.findIndex((eta) => eta != null)
+    if (nextIdx <= boardingIdx) return [0, v.etas[boardingIdx] ?? Infinity]
+    return [nextIdx - boardingIdx, -(v.etas[nextIdx] ?? 0)]
+  }
+  return (a, b) => {
+    const [ka, kb] = [key(a), key(b)]
+    return ka[0] - kb[0] || ka[1] - kb[1] || a.id.localeCompare(b.id)
+  }
+}
