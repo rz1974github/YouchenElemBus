@@ -24,11 +24,15 @@ const TDX_API_BASE = 'https://tdx.transportdata.tw/api/basic/v2/Bus'
 const TDX_TOKEN_URL =
   'https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token'
 
-function buildApiUrl(resource: string, busNumbers: string[]): string {
+// 經過這段路的公車分屬台北市與新北市管轄（例如 678 是新北市路線），
+// TDX 依管轄縣市分開提供，兩邊都查再合併。同一條路線只會出現在其中一個縣市。
+const TDX_CITIES = ['Taipei', 'NewTaipei']
+
+function buildApiUrl(resource: string, city: string, busNumbers: string[]): string {
   const filter = busNumbers
     .map((n) => `RouteName/Zh_tw eq '${encodeURIComponent(n)}'`)
     .join(' or ')
-  return `${TDX_API_BASE}/${resource}/City/Taipei?$filter=${filter}&$format=JSON`
+  return `${TDX_API_BASE}/${resource}/City/${city}?$filter=${filter}&$format=JSON`
 }
 
 // 快取 token，避免每次 poll 都重新換
@@ -70,24 +74,27 @@ async function fetchAccessToken(): Promise<string> {
   return cachedToken
 }
 
-async function fetchTdx<T>(resource: string): Promise<T> {
+async function fetchTdx<T>(resource: string): Promise<T[]> {
   const accessToken = await fetchAccessToken()
-  const response = await fetch(buildApiUrl(resource, appSettings.busNumbers), {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  })
-
-  if (!response.ok) {
-    throw new Error(`TDX ${resource} request failed (${response.status})`)
-  }
-
-  return (await response.json()) as T
+  const perCity = await Promise.all(
+    TDX_CITIES.map(async (city) => {
+      const response = await fetch(buildApiUrl(resource, city, appSettings.busNumbers), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      if (!response.ok) {
+        throw new Error(`TDX ${resource} (${city}) request failed (${response.status})`)
+      }
+      return (await response.json()) as T[]
+    }),
+  )
+  return perCity.flat()
 }
 
 export async function fetchEtaRows(): Promise<TdxEtaRow[]> {
   if (isMockEnabled()) {
     return buildMockEtaRows()
   }
-  return fetchTdx<TdxEtaRow[]>('EstimatedTimeOfArrival')
+  return fetchTdx<TdxEtaRow>('EstimatedTimeOfArrival')
 }
 
 // 站序是靜態資料，整個 session 只抓一次
@@ -98,7 +105,7 @@ export function fetchStopOfRoute(): Promise<TdxStopOfRoute[]> {
     return Promise.resolve(buildMockStopOfRoute())
   }
   if (!stopOfRoutePromise) {
-    stopOfRoutePromise = fetchTdx<TdxStopOfRoute[]>('StopOfRoute').catch((err: unknown) => {
+    stopOfRoutePromise = fetchTdx<TdxStopOfRoute>('StopOfRoute').catch((err: unknown) => {
       stopOfRoutePromise = null
       throw err
     })
